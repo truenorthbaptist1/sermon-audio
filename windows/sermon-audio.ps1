@@ -20,7 +20,7 @@
 
 param([switch]$Show, [ValidateSet('audio', 'reels', 'posts')][string]$Part = 'audio')
 
-$Version = '1.9.11'
+$Version = '1.9.12'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -615,14 +615,23 @@ function FB-Video($job, [string]$work) {
   Prepare-Art $job $work
   [IO.File]::WriteAllText((Join-Path $work 'endcard.ass'), [string]$job.endcard, (New-Object Text.UTF8Encoding($false)))
 
-  # the sermon part of the video (or the whole video when the cut isn't known), up to 1080p
-  $dlArgs = @('-f', 'bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b')
-  if ($null -ne $job.start -and $job.end) { $dlArgs += @('--download-sections', ('*' + (Str ([double]$job.start)) + '-' + (Str ([double]$job.end))), '--force-keyframes-at-cuts') }
-  $dlArgs += @('--merge-output-format', 'mp4', '--no-playlist', '--no-progress', '--no-part', '--retries', '20', '--fragment-retries', '20',
+  # the whole video, up to 1080p. 1.9.12 (Nov 29): no more --download-sections: that hands the download to ffmpeg,
+  # which pulls the stream at about playing speed and sat at "Downloading 5%" for an hour or more. yt-dlp's own
+  # downloader, 4 pieces at a time, takes minutes; the sermon is cut out in the editing step below.
+  $cut = ($null -ne $job.start -and $job.end -and [double]$job.end -gt [double]$job.start)
+  $dlArgs = @('-f', 'bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b',
+    '-N', '4', '--merge-output-format', 'mp4', '--no-playlist', '--no-progress', '--retries', '20', '--fragment-retries', '20',
     '--socket-timeout', '30', '-o', (Join-Path $work 'src.%(ext)s'), ('https://www.youtube.com/watch?v=' + $job.id))
   $fbId = [string]$job.id
-  $dl = Run-ToolWatch 'yt-dlp.exe' $dlArgs '' { FB-Progress $fbId 'download' 5 }
-  $src = Get-ChildItem -Path $work -Filter 'src.*' | Select-Object -First 1
+  # the bar moves with what has arrived so far (about 0.6 MB a second of 1080p video), 1% to 9%
+  $expect = [Math]::Max(1.0, 0.6MB * $(if ($job.duration) { [double]$job.duration } else { 5400 }))
+  $dl = Run-ToolWatch 'yt-dlp.exe' $dlArgs '' {
+    $gotBytes = 0.0
+    try { $gotBytes = (Get-ChildItem -Path $work -Filter 'src*' -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum } catch {}
+    FB-Progress $fbId 'download' (1 + 8 * [Math]::Min(1, [double]$gotBytes / $expect))
+  }
+  # the finished file only (not the separate video/audio pieces or a half-downloaded part)
+  $src = Get-ChildItem -Path $work -Filter 'src.*' | Where-Object { $_.Name -notmatch '\.(part|ytdl)$|\.f\d+\.' } | Select-Object -First 1
   if ($dl.code -ne 0 -or -not $src) { throw ('YouTube download failed: ' + (Last-Line $dl.err)) }
   FB-Progress $fbId 'encode' 10
 
@@ -630,6 +639,12 @@ function FB-Video($job, [string]$work) {
   $probe = Run-Tool 'ffprobe.exe' @('-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', $src.FullName)
   [void][double]::TryParse(($probe.out.Trim()), [Globalization.NumberStyles]::Float, $Inv, [ref]$dur)
   if ($dur -lt 60) { if ($job.duration) { $dur = [double]$job.duration } else { throw "The video is too short ($dur s)." } }
+  # 1.9.12: the sermon part is cut out here (the whole video was downloaded)
+  $seek = @()
+  if ($cut) {
+    $s0 = [double]$job.start; $s1 = [Math]::Min([double]$job.end, $dur)
+    if ($s1 - $s0 -ge 60) { $seek = @('-ss', (Str $s0), '-t', (Str ($s1 - $s0))); $dur = $s1 - $s0 }
+  }
   $fade = Str ([Math]::Max(0, $dur - 1))
 
   # the cover: the series thumbnail from YouTube
@@ -644,7 +659,7 @@ function FB-Video($job, [string]$work) {
   $filter = "[0:v]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p,fade=t=out:st=${fade}:d=1[m];" +
     "[0:a]aresample=48000,aformat=channel_layouts=stereo,afade=t=out:st=${fade}:d=1[ma];" +
     "[2:v]scale=170:-1[lg];[1:v][lg]overlay=(W-w)/2:90,subtitles=endcard.ass:fontsdir=fonts,setsar=1,format=yuv420p[e];"
-  $inputs = @('-hide_banner', '-nostats', '-y', '-i', $src.Name,
+  $inputs = @('-hide_banner', '-nostats', '-y') + $seek + @('-i', $src.Name,
     '-f', 'lavfi', '-t', '6', '-i', 'color=c=0x0b1626:s=1280x720:r=30', '-i', 'logo.png',
     '-f', 'lavfi', '-t', '6', '-i', 'anullsrc=r=48000:cl=stereo')
   if ($hasThumb) {
