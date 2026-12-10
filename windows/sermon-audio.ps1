@@ -20,7 +20,7 @@
 
 param([switch]$Show, [ValidateSet('audio', 'reels', 'posts')][string]$Part = 'audio')
 
-$Version = '1.9.12'
+$Version = '1.9.13'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -258,7 +258,8 @@ function Last-Line([string]$text) {
 # Singing and instruments are almost continuous sound; preaching has constant short pauses between phrases.
 # Every 2 seconds we measure how much of the time is "pause" (compared to the loudness around it), smooth that
 # over 10 seconds, and take the longest stretch of speaking (short breaks of up to 30 seconds allowed).
-# That stretch is the sermon. If there is no stretch of at least 15 minutes, nothing is cut but the silence.
+# That stretch is the sermon. If there is no stretch of at least 15 minutes (or 5 minutes with songs all around it),
+# nothing is cut but the silence. A recording with no sound at all is not published.
 Add-Type -Language CSharp -TypeDefinition @"
 using System;
 using System.Collections.Generic;
@@ -296,21 +297,42 @@ public static class SermonFinder {
       for (int i = k * S; i < (k + 1) * S; i++) if (en[i] < p90 - 18) below++;
       pause[k] = (double)below / S; loud[k] = p90;
     }
+    // 1.9.13: how loud this recording is. A recording with no sound at all is reported, not published.
+    double[] ls = (double[])loud.Clone(); Array.Sort(ls);
+    double p95 = ls[(int)Math.Floor((ls.Length - 1) * 0.95)];
+    if (p95 < -60) return new double[] { -1, -1 };
+    // "Too quiet to be speech" is measured from this recording's loud parts, not a fixed level: on some
+    // recordings the pulpit mic is 25-30 dB quieter than the music, and a fixed -50 dB lost the preaching.
+    double floor = Math.Min(-50, Math.Max(-60, p95 - 40));  // never stricter than the old fixed -50
     bool[] speech = new bool[m];
+    int total = 0;
     for (int k = 0; k < m; k++) {
       double t = 0; for (int j = k - 2; j <= k + 2; j++) if (j >= 0 && j < m) t += pause[j];
-      speech[k] = t / 5 >= 0.10 && loud[k] > -50;
+      speech[k] = t / 5 >= 0.10 && loud[k] > floor;
+      if (speech[k]) total++;
     }
     int bestA = -1, bestB = -1, start = -1, last = -1, gap = 0;
     for (int k = 0; k <= m; k++) {
       bool sp = k < m && speech[k];
+      if (k < m && !sp && loud[k] <= floor) continue;  // dead air or a dropout isn't a song: it doesn't end the sermon
       if (sp) { if (start < 0) start = k; gap = 0; last = k; }
       else if (start >= 0) {
         gap++;
         if (gap > 15 || k == m) { if (last - start > bestB - bestA) { bestA = start; bestB = last; } start = -1; }
       }
     }
-    if (bestA < 0 || (bestB + 1 - bestA) * 2 < 900) return null;
+    if (bestA < 0) return null;
+    int len = bestB + 1 - bestA;
+    if (len * 2 < 900) {
+      // 1.9.13: a short message (5-15 minutes) is kept on its own only when the rest of the recording is
+      // plainly not speaking (songs): the stretch holds most of the speaking, and almost none is outside it.
+      // A whole-sermon recording whose pauses are hard to hear stays uncut, as before.
+      if (len * 2 < 300) return null;
+      int inside = 0; for (int k = bestA; k <= bestB; k++) if (speech[k]) inside++;
+      double share = (double)inside / Math.Max(1, total);
+      double outside = (double)(total - inside) / Math.Max(1, m - len);
+      if (share < 0.6 || outside > 0.25) return null;
+    }
     return new double[] { bestA * 2.0, (bestB + 1) * 2.0 };
   }
 }
@@ -913,6 +935,9 @@ for ($n = 0; $n -lt $limit; $n++) {
       $found = $null
       if ($pc.code -eq 0) { try { $found = [SermonFinder]::Find($pcm, 8000) } catch { Log "  Couldn't look for the sermon: $($_.Exception.Message)" } }
       Remove-Item $pcm -Force -ErrorAction SilentlyContinue
+      if ($found -and $found[0] -lt 0) {
+        throw "The YouTube audio has no sound (silent the whole way through). Check the video on YouTube; nothing was published."
+      }
       if ($found) {
         $start = [Math]::Max(0, $found[0] - 1)
         $end = [Math]::Min($total, $found[1] + 2)
