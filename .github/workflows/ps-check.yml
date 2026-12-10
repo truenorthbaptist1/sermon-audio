@@ -128,7 +128,7 @@ jobs:
           $r = Part-State 'posts'
           if ($null -ne $r.pct -or $r.state -ne 'watching') { throw 'a bar appeared with no progress, or the idle helper was not shown as waiting' }
           Write-Host 'Facebook progress shown in the status window.'
-      - name: The sermon finder cuts songs before short or quiet preaching, and reports silent audio (1.9.13, Dec 10)
+      - name: The sermon finder cuts songs before short or quiet preaching, starts on the first word, and reports silent audio (1.9.14, Dec 10)
         shell: powershell
         run: |
           $src = Get-Content windows\sermon-audio.ps1 -Raw
@@ -137,11 +137,13 @@ jobs:
           Add-Type -Language CSharp -TypeDefinition $cs
           if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress | Out-Null; $env:Path += ';C:\ProgramData\chocolatey\bin' }
           $base = 'https://github.com/truenorthbaptist1/sermon-audio/releases/download/'
-          # name, file, expected: 'silent', 'none', or the start/end in seconds (+-20 s)
+          # name, file, expected: 'silent', 'none', or @(start, end, how close in seconds)
           $cases = @(
-            @('Out of the Fire 3: 28 min of songs, 9 min of preaching', 'audio-2024/Out.of.the.Fire.-Study.3-.EvangelicalismEmerging.Church.Judges.2.8-11.AAYSHrpxwbE.mp3', @(1716, 2274)),
-            @('Making God''s Mission: 21 min of songs, quiet pulpit mic', 'audio-2026/Making.God.s.Mission.Your.Mission.Matthew.28.18-20.5ZZRZtd_J6c.mp3', @(1274, 4792)),
-            @('Hebrews 48: preaching the whole way (kept whole)', 'audio-2020/Hebrews.-Study.48-.Mount.Sinai.Vs.Mount.Sion.D0TRinPQ4Lo.mp3', @(0, 3634)),
+            @('That I May Know Him: a song''s last chord, then the preaching at 0:14', 'audio-2026/That.I.May.Know.Him.Philippians.3.8-10.0NBv6dl-_Fc.mp3', @(14.0, 2651, 1.5)),
+            @('Philippians 18: song, then preaching at 0:12.3 with a pause after the first sentence', 'audio-2024/Philippians.-Study.18-.Three.All-Surpassing.Ambitions.Philippians.3.9-11.BM7gW4lN-Wg.mp3', @(12.3, 3142, 1.5)),
+            @('Out of the Fire 3: 28 min of songs, 9 min of preaching', 'audio-2024/Out.of.the.Fire.-Study.3-.EvangelicalismEmerging.Church.Judges.2.8-11.AAYSHrpxwbE.mp3', @(1710, 2277, 10)),
+            @('Making God''s Mission: 21 min of songs, quiet pulpit mic', 'audio-2026/Making.God.s.Mission.Your.Mission.Matthew.28.18-20.5ZZRZtd_J6c.mp3', @(1288, 4790, 10)),
+            @('Hebrews 48: preaching the whole way (kept whole)', 'audio-2020/Hebrews.-Study.48-.Mount.Sinai.Vs.Mount.Sion.D0TRinPQ4Lo.mp3', @(0, 3640, 3)),
             @('James 7: noisy whole-sermon recording (left uncut)', 'audio-2020/James.-Study.7-.The.True.Religion.Re2UzY6cdlM.mp3', 'none'),
             @('Philippians 25: no sound at all', 'audio-2024/Philippians.-Study.25-.Contentment.and.Rest.in.Christ.Philippians.4.10-14.vFbecLEhdsE.mp3', 'silent')
           )
@@ -153,7 +155,7 @@ jobs:
             $r = [SermonFinder]::Find($pcm, 8000)
             $got = if ($null -eq $r) { 'none' } elseif ($r[0] -lt 0) { 'silent' } else { "$($r[0])-$($r[1])" }
             $want = $c[2]
-            $ok = if ($want -is [string]) { $got -eq $want } else { $r -and $r[0] -ge 0 -and [Math]::Abs($r[0] - $want[0]) -le 20 -and [Math]::Abs($r[1] - $want[1]) -le 20 }
+            $ok = if ($want -is [string]) { $got -eq $want } else { $r -and $r[0] -ge 0 -and [Math]::Abs($r[0] - $want[0]) -le $want[2] -and [Math]::Abs($r[1] - $want[1]) -le [Math]::Max(10, $want[2]) }
             Write-Host ("{0}: {1} -> {2}" -f ($(if ($ok) { 'OK ' } else { 'BAD' })), $c[0], $got)
             if (-not $ok) { $bad++ }
           }

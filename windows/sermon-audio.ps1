@@ -20,7 +20,7 @@
 
 param([switch]$Show, [ValidateSet('audio', 'reels', 'posts')][string]$Part = 'audio')
 
-$Version = '1.9.13'
+$Version = '1.9.14'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -285,7 +285,7 @@ public static class SermonFinder {
     }
     int n = en.Count, S = 80, W = 400, m = n / S;
     if (m < 10) return null;
-    double[] pause = new double[m], loud = new double[m];
+    double[] pause = new double[m], loud = new double[m], near = new double[m];
     for (int k = 0; k < m; k++) {
       int c = k * S + S / 2, lo = Math.Max(0, c - W / 2), hi = Math.Min(n, c + W / 2);
       float[] ctx = new float[hi - lo];
@@ -293,9 +293,9 @@ public static class SermonFinder {
       Array.Sort(ctx);
       double pos = (ctx.Length - 1) * 0.9; int ip = (int)Math.Floor(pos);
       double p90 = ip + 1 < ctx.Length ? ctx[ip] + (ctx[ip + 1] - ctx[ip]) * (pos - ip) : ctx[ip];
-      int below = 0;
-      for (int i = k * S; i < (k + 1) * S; i++) if (en[i] < p90 - 18) below++;
-      pause[k] = (double)below / S; loud[k] = p90;
+      int below = 0, up = 0;
+      for (int i = k * S; i < (k + 1) * S; i++) { if (en[i] < p90 - 18) below++; if (en[i] >= p90 - 10) up++; }
+      pause[k] = (double)below / S; loud[k] = p90; near[k] = (double)up / S;
     }
     // 1.9.13: how loud this recording is. A recording with no sound at all is reported, not published.
     double[] ls = (double[])loud.Clone(); Array.Sort(ls);
@@ -333,7 +333,32 @@ public static class SermonFinder {
       double outside = (double)(total - inside) / Math.Max(1, m - len);
       if (share < 0.6 || outside > 0.25) return null;
     }
-    return new double[] { bestA * 2.0, (bestB + 1) * 2.0 };
+    // 1.9.14: the 10-second smoothing let a song's last chord and the quiet after it into the start (and the
+    // next song's first notes into the end). Move each edge in to the first/last block that is really
+    // talking (within 40 s), then out frame by frame to the first/last word: until 2 s of quiet or 8 s.
+    int a = bestA, b = bestB;
+    for (int k = bestA; k <= Math.Min(bestB - 1, bestA + 20); k++) if (Talk(pause, near, k) && Talk(pause, near, k + 1)) { a = k; break; }
+    for (int k = bestB; k >= Math.Max(a + 1, bestB - 20); k--) if (Talk(pause, near, k) && Talk(pause, near, k - 1)) { b = k; break; }
+    int first = Edge(en, a * S, -1, loud[a]);
+    int lastF = Edge(en, (b + 1) * S - 1, 1, loud[b]);
+    return new double[] { first * 0.025, (lastF + 1) * 0.025 };
+  }
+  static bool Talk(double[] pause, double[] near, int k) {
+    return pause[k] >= 0.10 && pause[k] <= 0.85 && near[k] >= 0.15;
+  }
+  // From frame i0, step one 25 ms frame at a time; the last frame of a word (a sound of at least 0.1 s) before
+  // 2 s of quiet, looking at most 8 s.
+  static int Edge(List<float> en, int i0, int step, double refLevel) {
+    int i = i0, q = 0, run = 0, best = i0;
+    for (int t = 0; t < 320; t++) {
+      int j = i + step;
+      if (j < 0 || j >= en.Count) break;
+      i = j;
+      if (en[i] >= refLevel - 15) { run++; if (run >= 4) { q = 0; best = i; } }
+      else { run = 0; if (en[i] < refLevel - 18) q++; }
+      if (q >= 80) break;
+    }
+    return best;
   }
 }
 "@
@@ -939,8 +964,8 @@ for ($n = 0; $n -lt $limit; $n++) {
         throw "The YouTube audio has no sound (silent the whole way through). Check the video on YouTube; nothing was published."
       }
       if ($found) {
-        $start = [Math]::Max(0, $found[0] - 1)
-        $end = [Math]::Min($total, $found[1] + 2)
+        $start = [Math]::Max(0, $found[0] - 0.3)  # 1.9.14: the finder now gives the first/last word itself
+        $end = [Math]::Min($total, $found[1] + 1)
         $how = 'sermon found'
       } else {
         $sd = Run-Tool 'ffmpeg.exe' @('-hide_banner', '-nostats', '-i', $src.FullName, '-af', 'silencedetect=noise=-45dB:d=3', '-f', 'null', '-')
