@@ -333,32 +333,139 @@ public static class SermonFinder {
       double outside = (double)(total - inside) / Math.Max(1, m - len);
       if (share < 0.6 || outside > 0.25) return null;
     }
-    // 1.9.14: the 10-second smoothing let a song's last chord and the quiet after it into the start (and the
-    // next song's first notes into the end). Move each edge in to the first/last block that is really
-    // talking (within 40 s), then out frame by frame to the first/last word: until 2 s of quiet or 8 s.
-    int a = bestA, b = bestB;
-    for (int k = bestA; k <= Math.Min(bestB - 1, bestA + 20); k++) if (Talk(pause, near, k) && Talk(pause, near, k + 1)) { a = k; break; }
-    for (int k = bestB; k >= Math.Max(a + 1, bestB - 20); k--) if (Talk(pause, near, k) && Talk(pause, near, k - 1)) { b = k; break; }
-    int first = Edge(en, a * S, -1, loud[a]);
-    int lastF = Edge(en, (b + 1) * S - 1, 1, loud[b]);
-    return new double[] { first * 0.025, (lastF + 1) * 0.025 };
-  }
-  static bool Talk(double[] pause, double[] near, int k) {
-    return pause[k] >= 0.10 && pause[k] <= 0.85 && near[k] >= 0.15;
-  }
-  // From frame i0, step one 25 ms frame at a time; the last frame of a word (a sound of at least 0.1 s) before
-  // 2 s of quiet, looking at most 8 s.
-  static int Edge(List<float> en, int i0, int step, double refLevel) {
-    int i = i0, q = 0, run = 0, best = i0;
-    for (int t = 0; t < 320; t++) {
-      int j = i + step;
-      if (j < 0 || j >= en.Count) break;
-      i = j;
-      if (en[i] >= refLevel - 15) { run++; if (run >= 4) { q = 0; best = i; } }
-      else { run = 0; if (en[i] < refLevel - 18) q++; }
-      if (q >= 80) break;
+    double st = Math.Max(0, bestA * 2.0 - 1), fin = (bestB + 1) * 2.0 + 2;
+    // 1.9.14: the 10-second smoothing can let a song's last chord (and the quiet after it) into the start,
+    // and the next song's first notes into the end. Look for held notes in the first and last 40 seconds,
+    // compared with how "held" this preacher's own speech is (some recordings hum), and only then move the edge.
+    long samples = new FileInfo(pcm).Length / 2;
+    int mid = (bestA + bestB) / 2 * S;
+    double[] refH = Held(pcm, samples, mid, mid + 60 * 40);
+    if (refH.Length > 0) {
+      double thr = Math.Max(0.70, Median(refH) + 0.20);
+      List<double> sl = new List<double>();
+      for (int k = bestA; k <= bestB; k++) if (speech[k]) sl.Add(loud[k]);
+      double spLvl = sl.Count > 0 ? Median(sl.ToArray()) : Median(loud);
+      // start: after the last held-note second, the first two blocks in a row that are really talking, then
+      // back frame by frame to the first word (until 2 s of quiet, 8 s, or the music)
+      int a0 = bestA * S;
+      List<int> mus = Music(pcm, samples, en, loud, m, S, a0, a0 + 40 * 40, thr);
+      if (mus.Count > 0) {
+        int mend = a0 + (mus[mus.Count - 1] + 1) * 40;
+        int k = mend / S + 1;
+        while (k < bestB && !(Talk(pause, near, m, k) && Talk(pause, near, m, k + 1))) k++;
+        if (k < bestB) {
+          int i = k * S, q = 0, run = 0, best = i; double lvl = loud[k];
+          for (int t = 0; t < 320; t++) {
+            if (i - 1 < mend) break;
+            i--;
+            if (en[i] >= lvl - 15) { run++; if (run >= 4) { q = 0; best = i; } }
+            else { run = 0; if (en[i] < lvl - 18) q++; }
+            if (q >= 80) break;
+          }
+          st = best * 0.025 - 0.3;
+        }
+      }
+      // end: a song needs 3 held-note seconds in a row (soft piano under a closing prayer doesn't count);
+      // then the last word before it, at this preacher's speaking level (room noise is far below it)
+      int b1 = (bestB + 1) * S, b0 = b1 - 40 * 40;
+      List<int> mus2 = Music(pcm, samples, en, loud, m, S, b0, b1, thr);
+      int first3 = -1;
+      foreach (int j in mus2) if (mus2.Contains(j + 1) && mus2.Contains(j + 2)) { first3 = j; break; }
+      if (first3 >= 0) {
+        int i = b0 + first3 * 40 - 1, run = 0;
+        while (i > (int)(st / 0.025)) {
+          run = en[i] >= spLvl - 20 ? run + 1 : 0;
+          if (run >= 4) { fin = (i + 4) * 0.025 + 1; break; }
+          i--;
+        }
+      }
     }
-    return best;
+    return new double[] { st, fin };
+  }
+  static bool Talk(double[] pause, double[] near, int m, int k) {
+    return k >= 0 && k < m && pause[k] >= 0.10 && pause[k] <= 0.85 && near[k] >= 0.15;
+  }
+  static double Median(double[] v) {
+    double[] c = (double[])v.Clone(); Array.Sort(c);
+    int h = c.Length / 2;
+    return c.Length % 2 == 1 ? c[h] : (c[h - 1] + c[h]) / 2;
+  }
+  // the 1-second chunks of frames f0..f1 that hold a note: held enough, and not just room noise
+  static List<int> Music(string pcm, long samples, List<float> en, double[] loud, int m, int S, int f0, int f1, double thr) {
+    List<int> r = new List<int>();
+    double[] h = Held(pcm, samples, f0, f1);
+    for (int j = 0; j < h.Length; j++) {
+      if (h[j] < thr) continue;
+      double sum = 0; int cnt = 0;
+      for (int i = f0 + j * 40; i < f0 + j * 40 + 40 && i < en.Count; i++) { sum += en[i]; cnt++; }
+      if (cnt > 0 && sum / cnt >= loud[Math.Min(m - 1, (f0 + j * 40) / S)] - 12) r.Add(j);
+    }
+    return r;
+  }
+  // How "held" the sound is, second by second (median of 40 frames): the spectrum 100-2000 Hz compared with
+  // the spectrum 0.2 s later. A held chord or a sung note stays the same; speech keeps changing.
+  static double[] Held(string pcm, long samples, int f0, int f1) {
+    const int N = 1024, FR = 200, LAG = 8, LO = 13, HI = 256;
+    if (f0 < 0) f0 = 0;
+    f1 = (int)Math.Min(f1, (samples - N) / FR - LAG);
+    if (f1 - f0 < 40) return new double[0];
+    int nf = f1 - f0 + LAG;
+    long first = (long)f0 * FR; int need = (nf - 1) * FR + N;
+    short[] x = new short[need];
+    using (FileStream fs = File.OpenRead(pcm)) {
+      fs.Seek(first * 2, SeekOrigin.Begin);
+      byte[] raw = new byte[need * 2];
+      int got = ReadFull(fs, raw);
+      for (int i = 0; i < got / 2; i++) x[i] = (short)(raw[2 * i] | (raw[2 * i + 1] << 8));
+    }
+    double[] win = new double[N];
+    for (int i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / (N - 1));
+    int nb = HI - LO;
+    double[][] spec = new double[nf][];
+    double[] re = new double[N], im = new double[N];
+    for (int f = 0; f < nf; f++) {
+      for (int i = 0; i < N; i++) { re[i] = x[f * FR + i] / 32768.0 * win[i]; im[i] = 0; }
+      Fft(re, im);
+      double[] v = new double[nb]; double mean = 0;
+      for (int b = 0; b < nb; b++) { v[b] = Math.Sqrt(re[LO + b] * re[LO + b] + im[LO + b] * im[LO + b]); mean += v[b]; }
+      mean /= nb;
+      double avg = 0;
+      for (int b = 0; b < nb; b++) { v[b] = Math.Log(1 + v[b] / (mean + 1e-9)); avg += v[b]; }
+      avg /= nb; double norm = 0;
+      for (int b = 0; b < nb; b++) { v[b] -= avg; norm += v[b] * v[b]; }
+      norm = Math.Sqrt(norm) + 1e-9;
+      for (int b = 0; b < nb; b++) v[b] /= norm;
+      spec[f] = v;
+    }
+    int ns = nf - LAG;
+    double[] sim = new double[ns];
+    for (int f = 0; f < ns; f++) { double d = 0; for (int b = 0; b < nb; b++) d += spec[f][b] * spec[f + LAG][b]; sim[f] = d; }
+    int chunks = ns / 40;
+    double[] outp = new double[chunks];
+    double[] tmp = new double[40];
+    for (int c = 0; c < chunks; c++) { Array.Copy(sim, c * 40, tmp, 0, 40); outp[c] = Median(tmp); }
+    return outp;
+  }
+  static void Fft(double[] re, double[] im) {
+    int n = re.Length;
+    for (int i = 1, j = 0; i < n; i++) {
+      int bit = n >> 1;
+      for (; (j & bit) != 0; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) { double t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+    }
+    for (int len = 2; len <= n; len <<= 1) {
+      double ang = -2 * Math.PI / len, wr = Math.Cos(ang), wi = Math.Sin(ang);
+      for (int i = 0; i < n; i += len) {
+        double cr = 1, ci = 0;
+        for (int k = 0; k < len / 2; k++) {
+          int a = i + k, b = i + k + len / 2;
+          double tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+          re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+          double nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr;
+        }
+      }
+    }
   }
 }
 "@
@@ -964,8 +1071,8 @@ for ($n = 0; $n -lt $limit; $n++) {
         throw "The YouTube audio has no sound (silent the whole way through). Check the video on YouTube; nothing was published."
       }
       if ($found) {
-        $start = [Math]::Max(0, $found[0] - 0.3)  # 1.9.14: the finder now gives the first/last word itself
-        $end = [Math]::Min($total, $found[1] + 1)
+        $start = [Math]::Max(0, $found[0])  # 1.9.14: the finder's times already include the small margins
+        $end = [Math]::Min($total, $found[1])
         $how = 'sermon found'
       } else {
         $sd = Run-Tool 'ffmpeg.exe' @('-hide_banner', '-nostats', '-i', $src.FullName, '-af', 'silencedetect=noise=-45dB:d=3', '-f', 'null', '-')

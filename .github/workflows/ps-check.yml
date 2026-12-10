@@ -139,11 +139,11 @@ jobs:
           $base = 'https://github.com/truenorthbaptist1/sermon-audio/releases/download/'
           # name, file, expected: 'silent', 'none', or @(start, end, how close in seconds)
           $cases = @(
-            @('That I May Know Him: a song''s last chord, then the preaching at 0:14', 'audio-2026/That.I.May.Know.Him.Philippians.3.8-10.0NBv6dl-_Fc.mp3', @(14.0, 2651, 1.5)),
-            @('Philippians 18: song, then preaching at 0:12.3 with a pause after the first sentence', 'audio-2024/Philippians.-Study.18-.Three.All-Surpassing.Ambitions.Philippians.3.9-11.BM7gW4lN-Wg.mp3', @(12.3, 3142, 1.5)),
-            @('Out of the Fire 3: 28 min of songs, 9 min of preaching', 'audio-2024/Out.of.the.Fire.-Study.3-.EvangelicalismEmerging.Church.Judges.2.8-11.AAYSHrpxwbE.mp3', @(1710, 2277, 10)),
-            @('Making God''s Mission: 21 min of songs, quiet pulpit mic', 'audio-2026/Making.God.s.Mission.Your.Mission.Matthew.28.18-20.5ZZRZtd_J6c.mp3', @(1288, 4790, 10)),
-            @('Hebrews 48: preaching the whole way (kept whole)', 'audio-2020/Hebrews.-Study.48-.Mount.Sinai.Vs.Mount.Sion.D0TRinPQ4Lo.mp3', @(0, 3640, 3)),
+            @('That I May Know Him: a song''s last chord, then the preaching at 0:14', 'audio-2026/That.I.May.Know.Him.Philippians.3.8-10.0NBv6dl-_Fc.mp3', @(13.7, 2650, 1.0)),
+            @('Philippians 18: song, then preaching at 0:12.3 with a pause after the first sentence', 'audio-2024/Philippians.-Study.18-.Three.All-Surpassing.Ambitions.Philippians.3.9-11.BM7gW4lN-Wg.mp3', @(12.0, 3143, 1.0)),
+            @('Out of the Fire 3: 28 min of songs, 9 min of preaching', 'audio-2024/Out.of.the.Fire.-Study.3-.EvangelicalismEmerging.Church.Judges.2.8-11.AAYSHrpxwbE.mp3', @(1716.7, 2276, 5)),
+            @('Making God''s Mission: 21 min of songs, quiet pulpit mic', 'audio-2026/Making.God.s.Mission.Your.Mission.Matthew.28.18-20.5ZZRZtd_J6c.mp3', @(1287.7, 4794, 5)),
+            @('Hebrews 48: preaching the whole way (kept whole)', 'audio-2020/Hebrews.-Study.48-.Mount.Sinai.Vs.Mount.Sion.D0TRinPQ4Lo.mp3', @(0, 3636, 3)),
             @('James 7: noisy whole-sermon recording (left uncut)', 'audio-2020/James.-Study.7-.The.True.Religion.Re2UzY6cdlM.mp3', 'none'),
             @('Philippians 25: no sound at all', 'audio-2024/Philippians.-Study.25-.Contentment.and.Rest.in.Christ.Philippians.4.10-14.vFbecLEhdsE.mp3', 'silent')
           )
