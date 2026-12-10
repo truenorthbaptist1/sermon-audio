@@ -1,4 +1,4 @@
-﻿# True North Baptist Church - Sermon audio maker (runs on the church's home computer)
+# True North Baptist Church - Sermon audio maker (runs on the church's home computer)
 #
 # Every hour while the computer is on (and a few minutes after signing in), Windows runs this script.
 # It asks the YouTube Manager which sermons need audio, and for each one:
@@ -345,24 +345,52 @@ public static class SermonFinder {
       List<double> sl = new List<double>();
       for (int k = bestA; k <= bestB; k++) if (speech[k]) sl.Add(loud[k]);
       double spLvl = sl.Count > 0 ? Median(sl.ToArray()) : Median(loud);
-      // start: after the last held-note second, the first two blocks in a row that are really talking, then
-      // back frame by frame to the first word (until 2 s of quiet, 8 s, or the music)
-      int a0 = bestA * S;
-      List<int> mus = Music(pcm, samples, en, loud, m, S, a0, a0 + 40 * 40, thr);
-      if (mus.Count > 0) {
-        int mend = a0 + (mus[mus.Count - 1] + 1) * 40;
-        int k = mend / S + 1;
-        while (k < bestB && !(Talk(pause, near, m, k) && Talk(pause, near, m, k + 1))) k++;
-        if (k < bestB) {
-          int i = k * S, q = 0, run = 0, best = i; double lvl = loud[k];
-          for (int t = 0; t < 320; t++) {
-            if (i - 1 < mend) break;
-            i--;
-            if (en[i] >= lvl - 15) { run++; if (run >= 4) { q = 0; best = i; } }
-            else { run = 0; if (en[i] < lvl - 18) q++; }
-            if (q >= 80) break;
+      // start: only the pattern of a song ending: 2+ held seconds in a row (one strongly held) in the first 10 s
+      // (looking from 4 s before the stretch), then a quiet room for 1.5 s (sounds under 0.25 s allowed)
+      // within the next 10 s, then the first two blocks in a row that are really talking, and back frame by
+      // frame to the first word (until 2 s of quiet, 8 s, or that quiet room). Speech-only starts never move.
+      int a0 = Math.Max(0, bestA * S - 4 * 40);
+      double[] h0 = Held(pcm, samples, a0, a0 + 40 * 40);
+      double thr2 = Math.Max(0.75, thr);
+      bool[] ok = new bool[h0.Length + 1];
+      for (int j = 0; j < h0.Length; j++) {
+        double sum = 0; int cnt = 0;
+        for (int i = a0 + j * 40; i < a0 + j * 40 + 40 && i < n; i++) { sum += en[i]; cnt++; }
+        ok[j] = h0[j] >= thr - 0.08 && cnt > 0 && sum / cnt >= loud[Math.Min(m - 1, (a0 + j * 40) / S)] - 12;
+      }
+      int lastRun = -1;
+      for (int j = 0; j < Math.Min(10, h0.Length - 1); j++) if (ok[j] && ok[j + 1] && Math.Max(h0[j], h0[j + 1]) >= thr2) lastRun = j;
+      if (lastRun >= 0) {
+        int j = lastRun + 1;
+        while (j + 1 < h0.Length && ok[j + 1]) j++;
+        int mend = a0 + (j + 1) * 40;
+        double lvl = loud[Math.Min(m - 1, mend / S)];
+        int q = 0, loudRun = 0, gapEnd = -1;
+        for (int i = mend; i < Math.Min(n, mend + 400); i++) {
+          if (en[i] < lvl - 18) { q++; loudRun = 0; }
+          else { loudRun++; if (loudRun >= 10) q = 0; }
+          if (q >= 60) { gapEnd = i; break; }
+        }
+        if (gapEnd >= 0) {
+          int i = gapEnd, r4 = 0;
+          while (i < (bestB + 1) * S) {
+            r4 = en[i] >= lvl - 15 ? r4 + 1 : 0;
+            if (r4 >= 4) break;
+            i++;
           }
-          st = best * 0.025 - 0.3;
+          int k = i / S;
+          while (k < bestB && !(Talk(pause, near, m, k) && Talk(pause, near, m, k + 1))) k++;
+          if (k < bestB) {
+            int ii = k * S, qq = 0, rr = 0, best = ii; double lv = loud[k];
+            for (int t = 0; t < 320; t++) {
+              if (ii - 1 < gapEnd) break;
+              ii--;
+              if (en[ii] >= lv - 15) { rr++; if (rr >= 4) { qq = 0; best = ii; } }
+              else { rr = 0; if (en[ii] < lv - 18) qq++; }
+              if (qq >= 80) break;
+            }
+            st = best * 0.025 - 0.3;
+          }
         }
       }
       // end: a song needs 3 held-note seconds in a row (soft piano under a closing prayer doesn't count);

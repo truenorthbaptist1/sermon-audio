@@ -141,9 +141,13 @@ jobs:
           $cases = @(
             @('That I May Know Him: a song''s last chord, then the preaching at 0:14', 'audio-2026/That.I.May.Know.Him.Philippians.3.8-10.0NBv6dl-_Fc.mp3', @(13.7, 2650, 1.0)),
             @('Philippians 18: song, then preaching at 0:12.3 with a pause after the first sentence', 'audio-2024/Philippians.-Study.18-.Three.All-Surpassing.Ambitions.Philippians.3.9-11.BM7gW4lN-Wg.mp3', @(12.0, 3143, 1.0)),
-            @('Out of the Fire 3: 28 min of songs, 9 min of preaching', 'audio-2024/Out.of.the.Fire.-Study.3-.EvangelicalismEmerging.Church.Judges.2.8-11.AAYSHrpxwbE.mp3', @(1716.7, 2276, 5)),
+            @('Out of the Fire 3: 28 min of songs, 9 min of preaching', 'audio-2024/Out.of.the.Fire.-Study.3-.EvangelicalismEmerging.Church.Judges.2.8-11.AAYSHrpxwbE.mp3', @(1715.0, 2276, 5)),
             @('Making God''s Mission: 21 min of songs, quiet pulpit mic', 'audio-2026/Making.God.s.Mission.Your.Mission.Matthew.28.18-20.5ZZRZtd_J6c.mp3', @(1287.7, 4794, 5)),
             @('Hebrews 48: preaching the whole way (kept whole)', 'audio-2020/Hebrews.-Study.48-.Mount.Sinai.Vs.Mount.Sion.D0TRinPQ4Lo.mp3', @(0, 3636, 3)),
+            @('Ephesians 47: chord, quiet room, preaching at 0:15.4', 'audio-2025/Ephesians.-Study.47-.Parenting.Simplified.Ephesians.6.4.5.1.vZXggQoRBs0.mp3', @(13.7, 4058, 1.0)),
+            @('2 Timothy 7: humming recording, preaching from the start (start stays)', 'audio-2020/2.Timothy.-Study.7-.Strong.in.Grace.drB4BnQFFbY.mp3', @(1.0, 2604, 1.0)),
+            @('Hebrews 31: preaching from the start (start stays)', 'audio-2020/Hebrews.-Study.31-.How.to.See.the.Unseen.z2F6Bbl5dSo.mp3', @(1.0, 2450, 1.0)),
+            @('1 Corinthians 60: preaching from the start (start stays)', 'audio-2022/1.Corinthians.-Study.60-.The.Consequences.of.No.Resurrection.1.Corinthians.15.12-19.PKz37dBHawQ.mp3', @(0, 3110, 1.0)),
             @('James 7: noisy whole-sermon recording (left uncut)', 'audio-2020/James.-Study.7-.The.True.Religion.Re2UzY6cdlM.mp3', 'none'),
             @('Philippians 25: no sound at all', 'audio-2024/Philippians.-Study.25-.Contentment.and.Rest.in.Christ.Philippians.4.10-14.vFbecLEhdsE.mp3', 'silent')
           )
